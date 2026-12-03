@@ -133,12 +133,16 @@ swaps full subtrees (including body text and sub-headers)."
              (region-start (cltpt/base:text-object-begin-in-root earlier))
              (split        (cltpt/base:text-object-begin-in-root later))
              (buf          (lem:current-buffer))
-             (buf-text     (lem:buffer-text buf))
              (region-end   (cltpt/base:text-object-end-in-root later))
-             ;; TODO: its not a good idea to run subseq all the time
-             (text-earlier (subseq buf-text region-start split))
-             (text-later-raw (subseq buf-text split region-end))
-             (at-buffer-end (= region-end (length buf-text)))
+             (at-buffer-end (= region-end
+                               (organ/utils:point-to-char-offset (lem:buffer-end-point buf))))
+             (start-point  (organ/utils:char-offset-to-point buf region-start))
+             (split-point  (organ/utils:char-offset-to-point buf split))
+             (end-point    (if at-buffer-end
+                               (lem:copy-point (lem:buffer-end-point buf) :temporary)
+                               (organ/utils:char-offset-to-point buf region-end)))
+             (text-earlier (lem:points-to-string start-point split-point))
+             (text-later-raw (lem:points-to-string split-point end-point))
              ;; if the last header had no trailing newline, add one
              (text-later (if (and at-buffer-end
                                   (> (length text-later-raw) 0)
@@ -150,11 +154,7 @@ swaps full subtrees (including body text and sub-headers)."
              (replacement (concatenate 'string text-later text-earlier))
              (new-pos (if (= direction 1)
                           (+ region-start (length text-later))
-                          region-start))
-             (start-point  (organ/utils:char-offset-to-point buf region-start))
-             (end-point    (if at-buffer-end
-                               (lem:copy-point (lem:buffer-end-point buf) :temporary)
-                               (organ/utils:char-offset-to-point buf region-end))))
+                          region-start)))
         (lem:delete-between-points start-point end-point)
         (lem:insert-string start-point replacement)
         (lem:move-point (lem:current-point)

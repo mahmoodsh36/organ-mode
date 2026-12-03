@@ -29,6 +29,7 @@
    :outline-expand-collapse
    :get-outline-forest
    :interactive-render-node
+   :render-outline-line
    :outline-mode-toggle))
 
 (in-package :organ/outline-mode)
@@ -106,32 +107,36 @@
 (defmethod cltpt/tree/outline:outline-text ((node outline-node))
   (format nil "~a" (outline-node-value node)))
 
+(defun render-outline-line (node point depth insert-content)
+  "insert NODE's indent and expand marker at POINT, call INSERT-CONTENT with POINT, then end the line.
+the content (not the indent) is made clickable and tagged with :outline-node."
+  (lem:insert-string point (make-string (* depth 2) :initial-element #\space))
+  (lem:insert-string point
+                     (cond ((not (cltpt/tree/outline:could-expand node)) "  ")
+                           ((cltpt/tree/outline:should-expand node) "- ")
+                           (t "+ ")))
+  (let ((content-start-pos (lem:copy-point point :temporary)))
+    (funcall insert-content point)
+    (let ((node-end-pos (lem:copy-point point :temporary)))
+      (lem:insert-character point #\newline)
+      (lem-core::set-clickable
+       content-start-pos
+       node-end-pos
+       (lambda (window clicked-point)
+         (declare (ignore window))
+         (outline-expand-collapse-at-point clicked-point)))
+      (lem:put-text-property content-start-pos node-end-pos :outline-node node))))
+
 (defmethod interactive-render-node ((node t) buffer point depth)
   "render a node interactively with clickable regions."
-  (let* ((indent (make-string (* depth 2) :initial-element #\space)))
-    (lem:insert-string point indent)
-    (if (cltpt/tree/outline:could-expand node)
-        (lem:insert-string point
-                           (if (cltpt/tree/outline:should-expand node)
-                               ;; "▼ "  ;; down arrow for expanded
-                               ;; "▶ "  ;; right arrow for collapsed
-                               "- "
-                               "+ "))
-        (lem:insert-string point "  "))
-    (let ((content-start-pos (lem:copy-point point :right-inserting)))
-      ;; insert the node text
-      (lem:insert-string point
-                         (format nil "~A" (cltpt/tree/outline:outline-text node)))
-      (let ((node-end-pos (lem:copy-point point :right-inserting)))
-        (lem:insert-character point #\newline)
-        ;; set properties for the content area (excluding indentation)
-        (lem-core::set-clickable
-         content-start-pos
-         node-end-pos
-         (lambda (window clicked-point)
-           (declare (ignore window))
-           (outline-expand-collapse-at-point clicked-point)))
-        (lem:put-text-property content-start-pos node-end-pos :outline-node node)))))
+  (render-outline-line
+   node
+   point
+   depth
+   (lambda (point)
+     (lem:insert-string
+      point
+      (format nil "~A" (cltpt/tree/outline:outline-text node))))))
 
 (defmethod outline-mode-toggle ((node outline-node))
   (setf (outline-node-expanded-p node)

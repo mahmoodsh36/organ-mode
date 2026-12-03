@@ -24,32 +24,19 @@
 (lem:define-attribute agenda-day-attribute
   (t :foreground :base07 :bold t))
 
-;; TODO: this pattern is repeated multiple times in the codebase. DRY it.
 (defmethod organ/outline-mode:interactive-render-node ((node cltpt/agenda:agenda-outline-node)
                                                        buffer
                                                        point
                                                        depth)
   (if (null (cltpt/agenda:agenda-outline-node-parent node))
-      (let ((indent (make-string (* depth 2) :initial-element #\space)))
-        (lem:insert-string point indent)
-        (if (cltpt/tree/outline:could-expand node)
-            (lem:insert-string point
-                               (if (cltpt/tree/outline:should-expand node)
-                                   "- "
-                                   "+ "))
-            (lem:insert-string point "  "))
-        (let ((content-start-pos (lem:copy-point point :right-inserting)))
-          (lem:insert-string point
-                             (format nil "~A" (cltpt/tree/outline:outline-text node))
-                             :attribute 'agenda-day-attribute)
-          (let ((node-end-pos (lem:copy-point point :right-inserting)))
-            (lem:insert-character point #\newline)
-            (lem-core::set-clickable
-             content-start-pos
-             node-end-pos
-             (lambda (window clicked-point)
-               (organ/outline-mode::outline-expand-collapse-at-point clicked-point)))
-            (lem:put-text-property content-start-pos node-end-pos :outline-node node))))
+      (organ/outline-mode:render-outline-line
+       node
+       point
+       depth
+       (lambda (point)
+         (lem:insert-string point
+                            (format nil "~A" (cltpt/tree/outline:outline-text node))
+                            :attribute 'agenda-day-attribute)))
       ;; non-root node (not a day node): delegate to default
       (call-next-method)))
 
@@ -164,50 +151,35 @@ NODE: the display node.
 TIME-STR: the preformatted timestamp.
 PREFIX-KEYWORD: e.g. \"Scheduled:\".
 this should stay in-sync with `cltpt/agenda::record-outline-text'."
-  (let* ((indent (make-string (* depth 2) :initial-element #\space))
-         (state-name (princ-to-string
-                      (cltpt/agenda:state-name (cltpt/agenda:task-state task))))
-         (title (cltpt/agenda:task-title task))
-         (tags (cltpt/agenda:task-tags task)))
-    (lem:insert-string point indent)
-    ;; add the tree connector symbol based on whether node has children
-    (if (cltpt/tree/outline:could-expand node)
-        (lem:insert-string point
-                           (if (cltpt/tree/outline:should-expand node)
-                               "- "
-                               "+ "))
-        (lem:insert-string point "  "))
-    ;; capture start position after indentation (clickable region starts here)
-    (let ((content-start-pos (lem:copy-point point :temporary)))
-      (when time-str
-        (lem:insert-string point time-str :attribute 'agenda-time-attribute)
-        (lem:insert-string point " ----- "))
-      (when prefix-keyword
-        (lem:insert-string point prefix-keyword :attribute 'agenda-keyword-attribute)
-        (lem:insert-string point (make-string (max 1 (- 13 (length prefix-keyword)))
-                                              :initial-element #\space)))
-      ;; state name without parentheses
-      (lem:insert-string point state-name :attribute 'agenda-state-attribute)
-      (lem:insert-string point " ")
-      ;; title
-      (lem:insert-string point title)
-      ;; right-aligned tags
-      (when tags
-        (let* ((tag-str (format nil ":~{~A~^:~}:" tags))
-               (tag-column *agenda-tag-column*)
-               (current-col (lem:point-column point))
-               (padding (max 1 (- tag-column current-col (length tag-str)))))
-          (lem:insert-string point (make-string padding :initial-element #\space))
-          (lem:insert-string point tag-str)))
-      (let ((node-end-pos (lem:copy-point point :temporary)))
-        (lem:insert-character point #\newline)
-        (lem-core::set-clickable
-         content-start-pos
-         node-end-pos
-         (lambda (window clicked-point)
-           (declare (ignore window))
-           (organ/outline-mode::outline-expand-collapse-at-point clicked-point)))
-        (lem:put-text-property content-start-pos node-end-pos :outline-node node)))))
+  (let ((state-name (princ-to-string
+                     (cltpt/agenda:state-name (cltpt/agenda:task-state task))))
+        (title (cltpt/agenda:task-title task))
+        (tags (cltpt/agenda:task-tags task)))
+    (organ/outline-mode:render-outline-line
+     node
+     point
+     depth
+     (lambda (point)
+       (when time-str
+         (lem:insert-string point time-str :attribute 'agenda-time-attribute)
+         (lem:insert-string point " ----- "))
+       (when prefix-keyword
+         (lem:insert-string point prefix-keyword :attribute 'agenda-keyword-attribute)
+         (lem:insert-string point (make-string (max 1 (- 13 (length prefix-keyword)))
+                                               :initial-element #\space)))
+       ;; state name without parentheses
+       (lem:insert-string point state-name :attribute 'agenda-state-attribute)
+       (lem:insert-string point " ")
+       ;; title
+       (lem:insert-string point title)
+       ;; right-aligned tags
+       (when tags
+         (let* ((tag-str (format nil ":~{~A~^:~}:" tags))
+                (tag-column *agenda-tag-column*)
+                (current-col (lem:point-column point))
+                (padding (max 1 (- tag-column current-col (length tag-str)))))
+           (lem:insert-string point (make-string padding :initial-element #\space))
+           (lem:insert-string point tag-str)))))))
 
 (defun render-task-record (node point depth)
   "render NODE which is a task-record or an agenda-overdue-node wrapper."
