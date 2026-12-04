@@ -12,6 +12,10 @@
   80
   "column at which entry tags are right-aligned in the agenda view.")
 
+(defvar *agenda-style*
+  cltpt/tree/outline:*indent-style*
+  "drawing style for agenda lines, e.g. `cltpt/tree/outline:*lsblk-style*'.")
+
 (lem:define-attribute agenda-keyword-attribute
   (t :foreground :base0e))
 
@@ -27,18 +31,18 @@
 (defmethod organ/outline-mode:interactive-render-node ((node cltpt/agenda:agenda-outline-node)
                                                        buffer
                                                        point
-                                                       depth)
-  (if (null (cltpt/agenda:agenda-outline-node-parent node))
-      (organ/outline-mode:render-outline-line
-       node
-       point
-       depth
-       (lambda (point)
-         (lem:insert-string point
-                            (format nil "~A" (cltpt/tree/outline:outline-text node))
-                            :attribute 'agenda-day-attribute)))
-      ;; non-root node (not a day node): delegate to default
-      (call-next-method)))
+                                                       prefix)
+  (organ/outline-mode:render-outline-line
+   node
+   point
+   prefix
+   (lambda (point)
+     (lem:insert-string point
+                        (format nil "~A" (cltpt/tree/outline:outline-text node))
+                        ;; root nodes are the day headings
+                        :attribute (unless (cltpt/agenda:agenda-outline-node-parent node)
+                                     'agenda-day-attribute)))
+   :marker nil))
 
 (lem/transient:define-transient *agenda-mode-keymap*
   :base organ/outline-mode:*outline-mode-keymap*
@@ -91,6 +95,7 @@
                    :first-repeat-only first-repeat-only
                    :include-undated include-undated)))
       (organ/outline-mode:set-outline-forest buffer forest)
+      (organ/outline-mode:set-outline-style buffer *agenda-style*)
       (organ/outline-mode:render-outline buffer forest)
       (let ((point (lem:buffer-point buffer)))
         (lem:buffer-start point)
@@ -125,6 +130,7 @@ returns the new forest. falls back to the stored agenda when `*organ-files*' is 
                    :first-repeat-only first-repeat-only
                    :include-undated include-undated)))
       (organ/outline-mode:set-outline-forest buffer forest)
+      (organ/outline-mode:set-outline-style buffer *agenda-style*)
       (organ/outline-mode:render-outline buffer forest)
       forest)))
 
@@ -145,7 +151,7 @@ returns the new forest. falls back to the stored agenda when `*organ-files*' is 
       (agenda-rebuild-buffer buffer)
       (agenda-restore-line buffer line))))
 
-(defun render-agenda-entry (node point depth task &key time-str prefix-keyword)
+(defun render-agenda-entry (node point prefix task &key time-str prefix-keyword)
   "render one agenda line for TASK at POINT.
 NODE: the display node.
 TIME-STR: the preformatted timestamp.
@@ -158,7 +164,7 @@ this should stay in-sync with `cltpt/agenda::record-outline-text'."
     (organ/outline-mode:render-outline-line
      node
      point
-     depth
+     prefix
      (lambda (point)
        (when time-str
          (lem:insert-string point time-str :attribute 'agenda-time-attribute)
@@ -179,9 +185,10 @@ this should stay in-sync with `cltpt/agenda::record-outline-text'."
                 (current-col (lem:point-column point))
                 (padding (max 1 (- tag-column current-col (length tag-str)))))
            (lem:insert-string point (make-string padding :initial-element #\space))
-           (lem:insert-string point tag-str)))))))
+           (lem:insert-string point tag-str))))
+     :marker nil)))
 
-(defun render-task-record (node point depth)
+(defun render-task-record (node point prefix)
   "render NODE which is a task-record or an agenda-overdue-node wrapper."
   ;; this should be in-sync with `cltpt/agenda::record-outline-text'
   (labels ((format-ts (ts)
@@ -213,7 +220,7 @@ this should stay in-sync with `cltpt/agenda::record-outline-text'."
                                   "Scheduled:")))))
       (render-agenda-entry node
                            point
-                           depth
+                           prefix
                            task
                            :time-str (when time (format-time time))
                            :prefix-keyword prefix-keyword))))
@@ -221,20 +228,20 @@ this should stay in-sync with `cltpt/agenda::record-outline-text'."
 (defmethod organ/outline-mode:interactive-render-node ((node cltpt/agenda:task-record)
                                                        buffer
                                                        point
-                                                       depth)
-  (render-task-record node point depth))
+                                                       prefix)
+  (render-task-record node point prefix))
 
 (defmethod organ/outline-mode:interactive-render-node ((node cltpt/agenda:agenda-overdue-node)
                                                        buffer
                                                        point
-                                                       depth)
-  (render-task-record node point depth))
+                                                       prefix)
+  (render-task-record node point prefix))
 
 (defmethod organ/outline-mode:interactive-render-node ((node cltpt/agenda:agenda-undated-node)
                                                        buffer
                                                        point
-                                                       depth)
-  (render-agenda-entry node point depth (cltpt/agenda:agenda-undated-node-task node)))
+                                                       prefix)
+  (render-agenda-entry node point prefix (cltpt/agenda:agenda-undated-node-task node)))
 
 (defun current-header ()
   (let ((header))

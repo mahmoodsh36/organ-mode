@@ -7,6 +7,7 @@
    :+outline-forest+
    :+outline-action-function+
    :set-outline-forest
+   :set-outline-style
    :get-outline-forest
    :set-outline-action-function
    :get-outline-action-function
@@ -59,7 +60,7 @@
 (lem:define-key *outline-mode-keymap* "M-u" 'outline-go-to-parent)
 
 ;; this is like cltpt/tree/outline:render-tree but for lem
-(defgeneric interactive-render-node (node buffer point depth)
+(defgeneric interactive-render-node (node buffer point prefix)
   (:documentation "render a node interactively with clickable regions."))
 
 (defgeneric outline-mode-toggle (node)
@@ -107,14 +108,14 @@
 (defmethod cltpt/tree/outline:outline-text ((node outline-node))
   (format nil "~a" (outline-node-value node)))
 
-(defun render-outline-line (node point depth insert-content)
-  "insert NODE's indent and expand marker at POINT, call INSERT-CONTENT with POINT, then end the line.
-the content (not the indent) is made clickable and tagged with :outline-node."
-  (lem:insert-string point (make-string (* depth 2) :initial-element #\space))
-  (lem:insert-string point
-                     (cond ((not (cltpt/tree/outline:could-expand node)) "  ")
-                           ((cltpt/tree/outline:should-expand node) "- ")
-                           (t "+ ")))
+(defun render-outline-line (node point prefix insert-content &key (marker t))
+  "insert PREFIX, NODE's expand marker when MARKER, then INSERT-CONTENT's text as NODE's clickable line."
+  (lem:insert-string point prefix)
+  (when marker
+    (lem:insert-string point
+                       (cond ((not (cltpt/tree/outline:could-expand node)) "  ")
+                             ((cltpt/tree/outline:should-expand node) "- ")
+                             (t "+ "))))
   (let ((content-start-pos (lem:copy-point point :temporary)))
     (funcall insert-content point)
     (let ((node-end-pos (lem:copy-point point :temporary)))
@@ -127,12 +128,12 @@ the content (not the indent) is made clickable and tagged with :outline-node."
          (outline-expand-collapse-at-point clicked-point)))
       (lem:put-text-property content-start-pos node-end-pos :outline-node node))))
 
-(defmethod interactive-render-node ((node t) buffer point depth)
+(defmethod interactive-render-node ((node t) buffer point prefix)
   "render a node interactively with clickable regions."
   (render-outline-line
    node
    point
-   depth
+   prefix
    (lambda (point)
      (lem:insert-string
       point
@@ -156,6 +157,7 @@ the content (not the indent) is made clickable and tagged with :outline-node."
 ;; buffer value keys for storing outline data
 (defparameter +outline-forest+ 'outline-forest)
 (defparameter +outline-action-function+ 'outline-action-function)
+(defparameter +outline-style+ 'outline-style)
 
 (defun get-outline-forest (buffer)
   "get the outline forest associated with a buffer."
@@ -164,6 +166,10 @@ the content (not the indent) is made clickable and tagged with :outline-node."
 (defun set-outline-forest (buffer forest)
   "set the outline forest for a buffer."
   (setf (lem:buffer-value buffer +outline-forest+) forest))
+
+(defun set-outline-style (buffer style)
+  "set the `cltpt/tree/outline:drawing-style' BUFFER is rendered with."
+  (setf (lem:buffer-value buffer +outline-style+) style))
 
 (defun set-outline-action-function (buffer action-function)
   "set the outline action function for a buffer."
@@ -208,16 +214,11 @@ MODE-SETUP is an optional function called when the mode is activated."
     (let ((lem:*inhibit-read-only* t))
       (lem:erase-buffer buffer)
       (let ((point (lem:buffer-point buffer)))
-        (dolist (node forest)
-          (render-node point node 0))))))
-
-(defun render-node (point node depth)
-  "render a single node and its children recursively."
-  (interactive-render-node node (lem:current-buffer) point depth)
-  ;; if the node should display children, render its children
-  (when (cltpt/tree/outline:should-expand node)
-    (dolist (child (cltpt/tree:tree-children node))
-      (render-node point child (1+ depth)))))
+        (cltpt/tree/outline:map-outline
+         forest
+         (or (lem:buffer-value buffer +outline-style+) cltpt/tree/outline:*indent-style*)
+         (lambda (node prefix)
+           (interactive-render-node node buffer point prefix)))))))
 
 (lem:define-command outline-expand-collapse () ()
   "expand or collapse the node at the current point."

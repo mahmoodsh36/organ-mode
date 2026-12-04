@@ -11,4 +11,5 @@
                (:file "org-list")
                (:file "org-table")
                (:file "nav")
-               (:file "babel")))
+               (:file "babel")
+               (:file "agenda")))
