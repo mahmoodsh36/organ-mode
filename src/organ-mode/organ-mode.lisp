@@ -381,4 +381,10 @@ the attach dir is resolved via `cltpt/base:*id-to-attach-dir-func*'."
                           (funcall cltpt/base:*id-to-attach-dir-func*
                                    filepath
                                    id))))
-         (lem:switch-to-buffer (lem:find-file-buffer attach-dir)))))))
+         (cond
+           ((uiop:directory-exists-p attach-dir)
+            (lem:switch-to-buffer (lem:find-file-buffer attach-dir)))
+           ((lem:prompt-for-y-or-n-p
+             (format nil "~A does not exist, create it?" attach-dir))
+            (ensure-directories-exist attach-dir)
+            (lem:switch-to-buffer (lem:find-file-buffer attach-dir)))))))))
