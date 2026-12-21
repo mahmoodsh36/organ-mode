@@ -5,7 +5,7 @@
    :*agenda-include-tags* :*agenda-exclude-tags*
    :*roam-cache-enabled* :roam-cache-invalidate
    :*roam-cache-auto-rescan* :*roam-cache-rescan-interval*
-   :current-roamer
+   :current-roamer :*roam-titles-include-id*
    :roam-rescan :roam-cache-auto-rescan-toggle)
   (:export
    :*organ-files*
