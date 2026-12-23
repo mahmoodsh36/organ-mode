@@ -56,12 +56,12 @@
 (defgeneric text-object-overlays (text-obj buf))
 
 (defun begin-in-root (obj)
-  "alternative to `cltpt/base:text-object-begin-in-root' that makes use of :parent-pos property set by `organ-redraw-buffer'."
+  "alternative to `cltpt/base:text-object-begin-in-root' that makes use of :parent-pos property set by `redraw-region'."
   (+ (cltpt/base:text-object-property obj :parent-pos)
      (cltpt/base:text-object-begin obj)))
 
 (defun end-in-root (obj)
-  "alternative to `cltpt/base:text-object-end-in-root' that makes use of :parent-pos property set by `organ-redraw-buffer'."
+  "alternative to `cltpt/base:text-object-end-in-root' that makes use of :parent-pos property set by `redraw-region'."
   (+ (cltpt/base:text-object-property obj :parent-pos)
      (cltpt/base:text-object-end obj)))
 
@@ -394,33 +394,65 @@
                                       :syntax-table syntax-table
                                       :recursive-check nil))))))))
 
-(defun clear-highlight-overlays (buf)
-  "remove the syntax overlays the last redraw of BUF created."
+(defun clear-highlight-overlays (buf start end)
+  "remove the overlays that earlier redraws of BUF created between START and END."
   (dolist (ov (lem:buffer-overlays buf))
-    (when (lem:overlay-get ov :organ-highlight)
-      (lem:delete-overlay ov))))
+    (let ((ov-start (lem:overlay-start ov))
+          (ov-end (lem:overlay-end ov)))
+      (when (and (lem:overlay-get ov :organ-highlight)
+                 (if (lem:point= ov-start ov-end)
+                     ;; what is left of an overlay whose text was deleted
+                     (lem:point<= start ov-start end)
+                     (and (lem:point< ov-start end) (lem:point< start ov-end))))
+        (lem:delete-overlay ov)))))
 
-(defun organ-redraw-buffer (buf)
-  (clear-highlight-overlays buf)
+(defun drawn-region (obj)
+  "the bounds, as offsets, of what is drawn for OBJ."
+  (if (typep obj 'cltpt/org-mode:org-header)
+      ;; a header's region covers its whole section, but only its own line is drawn
+      (let ((match (cltpt/base:text-object-match obj)))
+        (values (cltpt/combinator:match-begin-absolute match)
+                (cltpt/combinator:match-end-absolute match)))
+      (values (begin-in-root obj) (end-in-root obj))))
+
+(defun redraw-region (buf tree start end)
+  "redraw the highlighting of BUF for the objects of TREE between START and END."
+  (clear-highlight-overlays buf start end)
   ;; clear previous syntax highlighting done by syntax-scan-region
-  (let ((start (lem:buffer-start-point buf))
-        (end (lem:buffer-end-point buf)))
-    (lem:remove-text-property start end :attribute)
-    (lem:clear-region-major-mode start end))
-  (let ((existing (make-hash-table :test 'eq)))
+  (lem:remove-text-property start end :attribute)
+  (lem:clear-region-major-mode start end)
+  (let ((begin-offset (organ/utils:point-to-char-offset start))
+        (end-offset (organ/utils:point-to-char-offset end))
+        (existing (make-hash-table :test 'eq)))
     (dolist (ov (lem:buffer-overlays buf))
       (setf (gethash ov existing) t))
     (cltpt/base:map-text-object-with-pos-in-root
-     (current-tree buf)
+     tree
      (lambda (obj parent-pos)
        (setf (cltpt/base:text-object-property obj :parent-pos) parent-pos)
-       (text-object-overlays obj buf)
-       ;; apply language-specific syntax highlighting for src blocks
-       (when (typep obj 'cltpt/org-mode:org-src-block)
-         (apply-src-block-syntax-highlighting obj buf))))
-    ;; whatever appeared while drawing belongs to this redraw, and is what the next one clears.
+       (multiple-value-bind (obj-begin obj-end) (drawn-region obj)
+         (when (and (< obj-begin end-offset) (< begin-offset obj-end))
+           (text-object-overlays obj buf)
+           ;; apply language-specific syntax highlighting for src blocks
+           (when (typep obj 'cltpt/org-mode:org-src-block)
+             (apply-src-block-syntax-highlighting obj buf))))))
+    ;; whatever appeared while drawing belongs to this redraw, and is what a later one clears.
     ;; tagging by difference rather than at each `lem:make-overlay' means the tag is applied in
     ;; one place instead of everywhere an overlay is created.
     (dolist (ov (lem:buffer-overlays buf))
       (unless (gethash ov existing)
         (lem:overlay-put ov :organ-highlight t)))))
+
+(defun organ-redraw-dirty (buf)
+  "redraw the highlighting of BUF where it changed since the last redraw."
+  (let ((dirty (lem:buffer-value buf 'dirty-region)))
+    (when dirty
+      (setf (lem:buffer-value buf 'dirty-region) nil)
+      (redraw-region buf (current-tree buf) (car dirty) (cdr dirty))
+      (lem:delete-point (car dirty))
+      (lem:delete-point (cdr dirty)))))
+
+(defun organ-redraw-buffer (buf)
+  "redraw the highlighting of all of BUF."
+  (mark-dirty buf (lem:buffer-start-point buf) (lem:buffer-end-point buf))
+  (organ-redraw-dirty buf))

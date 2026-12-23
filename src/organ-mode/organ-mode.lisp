@@ -24,15 +24,12 @@
 
 (in-package :organ/organ-mode)
 
-;; organ-redraw-buffer is written in highlighting.lisp
-(declaim (ftype function organ-redraw-buffer))
+;; these are written in highlighting.lisp
+(declaim (ftype function organ-redraw-buffer organ-redraw-dirty))
 
-;; incremental parsing doesnt yet work correctly.
-;; while the functionality mostly already exists in 'cltpt', it hasnt been fully
-;; ported to organ, and the buffer is redrawn on every change regardless.
 (defvar *organ-enable-incremental-changes*
-  nil
-  "whether to enable incremental changes in `organ-mode'.")
+  t
+  "whether to only reparse and redraw the part of a buffer affected by a change.")
 
 (defvar *organ-redraw-debounce*
   150
@@ -146,23 +143,48 @@ when nil, it will only reformat the table and the cursor will remain in the last
     (organ-redraw-buffer buf)))
 
 (defun redraw-after-change (buf)
-  (organ-redraw-buffer buf)
+  (organ-redraw-dirty buf)
   (lem:redraw-display))
 
+(defun mark-dirty (buf start end)
+  "extend the region of BUF that `organ-redraw-dirty' will redraw to cover START to END."
+  (destructuring-bind (&optional dirty-start . dirty-end) (lem:buffer-value buf 'dirty-region)
+    (cond
+      ;; lem moves these kinds of points along with the text, so the region stays correct if
+      ;; more edits happen before the redraw. points dont leak, `organ-redraw-dirty' deletes them
+      ((null dirty-start)
+       (setf (lem:buffer-value buf 'dirty-region)
+             (cons (lem:copy-point start :right-inserting)
+                   (lem:copy-point end :left-inserting))))
+      (t
+       (when (lem:point< start dirty-start)
+         (lem:move-point dirty-start start))
+       (when (lem:point< dirty-end end)
+         (lem:move-point dirty-end end))))))
+
 (defun update-tree (start-point end-point length)
-  "mark the changed buffer's tree stale and schedule a redraw, see `current-tree'."
+  "reparse the changed buffer and schedule a redraw of what changed."
   (declare (ignore end-point length))
   ;; the changed buffer, not the current one: code may edit an org buffer from elsewhere
-  (let ((buf (lem:point-buffer start-point)))
-    (setf (lem:buffer-value buf 'cltpt-tree-stale) t)
+  (let* ((buf (lem:point-buffer start-point))
+         (old-tree (current-tree buf))
+         (text (lem:buffer-text buf)))
+    ;; `reparse' and `parse' both make a new tree instead of modifying the old one, which a running
+    ;; src block may still be reading
+    (multiple-value-bind (tree begin end)
+        (if (and old-tree *organ-enable-incremental-changes*)
+            (cltpt/base:reparse old-tree
+                                :org-mode
+                                text
+                                :edit-pos (organ/utils:point-to-char-offset start-point))
+            (values (cltpt/base:parse :org-mode text) 0 (length text)))
+      (setf (lem:buffer-value buf 'cltpt-tree) tree)
+      (mark-dirty buf
+                  (organ/utils:char-offset-to-point buf begin)
+                  (organ/utils:char-offset-to-point buf end)))
     (organ/utils:debounce buf 'redraw-debounce *organ-redraw-debounce* #'redraw-after-change)))
 
 (defun current-tree (&optional (buf (lem:current-buffer)))
-  "BUF's tree, reparsed first if BUF changed since the last parse."
-  (when (lem:buffer-value buf 'cltpt-tree-stale)
-    (setf (lem:buffer-value buf 'cltpt-tree)
-          (cltpt/base:parse :org-mode (lem:buffer-text buf)))
-    (setf (lem:buffer-value buf 'cltpt-tree-stale) nil))
   (lem:buffer-value buf 'cltpt-tree))
 
 ;; this used calendar-mode.lisp directly instead of the popup
