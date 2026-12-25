@@ -394,17 +394,43 @@
                                       :syntax-table syntax-table
                                       :recursive-check nil))))))))
 
+(defun delete-overlays (buf overlays)
+  "delete OVERLAYS from BUF.
+`lem:delete-overlay' goes through all overlays and points of the buffer each time, which is slow
+for thousands of overlays. this goes through them once."
+  (let ((deleted (make-hash-table :test 'eq))
+        (lines (make-hash-table :test 'eq)))
+    (dolist (ov overlays)
+      (setf (gethash ov deleted) t)
+      (dolist (point (list (lem:overlay-start ov) (lem:overlay-end ov)))
+        (setf (gethash point deleted) t)
+        (setf (gethash (lem/buffer/internal::point-line point) lines) t)))
+    (flet ((remove-deleted (items)
+             (delete-if (lambda (item)
+                          (gethash item deleted))
+                        items)))
+      (loop for line being the hash-keys of lines
+            do (setf (lem/buffer/line:line-points line)
+                     (remove-deleted (lem/buffer/line:line-points line))))
+      (setf (lem/buffer/internal::buffer-points buf)
+            (remove-deleted (lem/buffer/internal::buffer-points buf)))
+      (setf (lem:buffer-value buf 'lem-core::overlays)
+            (remove-deleted (lem:buffer-overlays buf))))))
+
 (defun clear-highlight-overlays (buf start end)
   "remove the overlays that earlier redraws of BUF created between START and END."
-  (dolist (ov (lem:buffer-overlays buf))
-    (let ((ov-start (lem:overlay-start ov))
-          (ov-end (lem:overlay-end ov)))
-      (when (and (lem:overlay-get ov :organ-highlight)
-                 (if (lem:point= ov-start ov-end)
-                     ;; what is left of an overlay whose text was deleted
-                     (lem:point<= start ov-start end)
-                     (and (lem:point< ov-start end) (lem:point< start ov-end))))
-        (lem:delete-overlay ov)))))
+  (delete-overlays
+   buf
+   (remove-if-not
+    (lambda (ov)
+      (let ((ov-start (lem:overlay-start ov))
+            (ov-end (lem:overlay-end ov)))
+        (and (lem:overlay-get ov :organ-highlight)
+             (if (lem:point= ov-start ov-end)
+                 ;; what is left of an overlay whose text was deleted
+                 (lem:point<= start ov-start end)
+                 (and (lem:point< ov-start end) (lem:point< start ov-end))))))
+    (lem:buffer-overlays buf))))
 
 (defun drawn-region (obj)
   "the bounds, as offsets, of what is drawn for OBJ."
@@ -423,9 +449,7 @@
   (lem:clear-region-major-mode start end)
   (let ((begin-offset (organ/utils:point-to-char-offset start))
         (end-offset (organ/utils:point-to-char-offset end))
-        (existing (make-hash-table :test 'eq)))
-    (dolist (ov (lem:buffer-overlays buf))
-      (setf (gethash ov existing) t))
+        (existing (lem:buffer-overlays buf)))
     (cltpt/base:map-text-object-with-pos-in-root
      tree
      (lambda (obj parent-pos)
@@ -439,20 +463,5 @@
     ;; whatever appeared while drawing belongs to this redraw, and is what a later one clears.
     ;; tagging by difference rather than at each `lem:make-overlay' means the tag is applied in
     ;; one place instead of everywhere an overlay is created.
-    (dolist (ov (lem:buffer-overlays buf))
-      (unless (gethash ov existing)
-        (lem:overlay-put ov :organ-highlight t)))))
-
-(defun organ-redraw-dirty (buf)
-  "redraw the highlighting of BUF where it changed since the last redraw."
-  (let ((dirty (lem:buffer-value buf 'dirty-region)))
-    (when dirty
-      (setf (lem:buffer-value buf 'dirty-region) nil)
-      (redraw-region buf (current-tree buf) (car dirty) (cdr dirty))
-      (lem:delete-point (car dirty))
-      (lem:delete-point (cdr dirty)))))
-
-(defun organ-redraw-buffer (buf)
-  "redraw the highlighting of all of BUF."
-  (mark-dirty buf (lem:buffer-start-point buf) (lem:buffer-end-point buf))
-  (organ-redraw-dirty buf))
+    (dolist (ov (ldiff (lem:buffer-overlays buf) existing))
+      (lem:overlay-put ov :organ-highlight t))))

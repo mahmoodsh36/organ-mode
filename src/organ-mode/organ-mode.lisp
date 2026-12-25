@@ -19,21 +19,16 @@
    :*organ-latex-preview-foreground*
    :*organ-latex-preview-types*
    :*organ-latex-preview-debounce*
-   :*organ-redraw-debounce*
    :organ-babel-execute-src-block))
 
 (in-package :organ/organ-mode)
 
 ;; these are written in highlighting.lisp
-(declaim (ftype function organ-redraw-buffer organ-redraw-dirty))
+(declaim (ftype function redraw-region))
 
 (defvar *organ-enable-incremental-changes*
   t
   "whether to only reparse and redraw the part of a buffer affected by a change.")
-
-(defvar *organ-redraw-debounce*
-  150
-  "milliseconds after the last buffer change before highlighting is redrawn.")
 
 (defvar *log-reschedule*
   t
@@ -140,49 +135,28 @@ when nil, it will only reformat the table and the cursor will remain in the last
          (buffer-contents (lem:buffer-text buf))
          (cltpt-tree (cltpt/base:parse :org-mode buffer-contents)))
     (setf (lem:buffer-value buf 'cltpt-tree) cltpt-tree)
-    (organ-redraw-buffer buf)))
-
-(defun redraw-after-change (buf)
-  (organ-redraw-dirty buf)
-  (lem:redraw-display))
-
-(defun mark-dirty (buf start end)
-  "extend the region of BUF that `organ-redraw-dirty' will redraw to cover START to END."
-  (destructuring-bind (&optional dirty-start . dirty-end) (lem:buffer-value buf 'dirty-region)
-    (cond
-      ;; lem moves these kinds of points along with the text, so the region stays correct if
-      ;; more edits happen before the redraw. points dont leak, `organ-redraw-dirty' deletes them
-      ((null dirty-start)
-       (setf (lem:buffer-value buf 'dirty-region)
-             (cons (lem:copy-point start :right-inserting)
-                   (lem:copy-point end :left-inserting))))
-      (t
-       (when (lem:point< start dirty-start)
-         (lem:move-point dirty-start start))
-       (when (lem:point< dirty-end end)
-         (lem:move-point dirty-end end))))))
+    (redraw-region buf cltpt-tree (lem:buffer-start-point buf) (lem:buffer-end-point buf))))
 
 (defun update-tree (start-point end-point length)
-  "reparse the changed buffer and schedule a redraw of what changed."
+  "reparse the changed buffer and redraw what changed."
   (declare (ignore end-point length))
   ;; the changed buffer, not the current one: code may edit an org buffer from elsewhere
   (let* ((buf (lem:point-buffer start-point))
-         (old-tree (current-tree buf))
          (text (lem:buffer-text buf)))
     ;; `reparse' and `parse' both make a new tree instead of modifying the old one, which a running
     ;; src block may still be reading
     (multiple-value-bind (tree begin end)
-        (if (and old-tree *organ-enable-incremental-changes*)
-            (cltpt/base:reparse old-tree
+        (if *organ-enable-incremental-changes*
+            (cltpt/base:reparse (current-tree buf)
                                 :org-mode
                                 text
                                 :edit-pos (organ/utils:point-to-char-offset start-point))
             (values (cltpt/base:parse :org-mode text) 0 (length text)))
       (setf (lem:buffer-value buf 'cltpt-tree) tree)
-      (mark-dirty buf
-                  (organ/utils:char-offset-to-point buf begin)
-                  (organ/utils:char-offset-to-point buf end)))
-    (organ/utils:debounce buf 'redraw-debounce *organ-redraw-debounce* #'redraw-after-change)))
+      (redraw-region buf
+                     tree
+                     (organ/utils:char-offset-to-point buf begin)
+                     (organ/utils:char-offset-to-point buf end)))))
 
 (defun current-tree (&optional (buf (lem:current-buffer)))
   (lem:buffer-value buf 'cltpt-tree))
